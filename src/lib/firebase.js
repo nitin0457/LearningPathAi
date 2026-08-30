@@ -1,5 +1,8 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+} from 'firebase/auth';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -11,7 +14,15 @@ const firebaseConfig = {
 };
 
 const configured = Object.values(firebaseConfig).every(Boolean);
-const app = configured ? initializeApp(firebaseConfig) : null;
-export const firebaseAuth = app ? getAuth(app) : null;
+
+const app = configured
+  ? initializeApp(firebaseConfig)
+  : null;
+
+export const firebaseAuth = app
+  ? getAuth(app)
+  : null;
+
 export const googleProvider = new GoogleAuthProvider();
+
 export { configured as firebaseConfigured };
