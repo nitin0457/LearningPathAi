@@ -10,7 +10,7 @@ export function getFirebaseAdminAuth() {
   ) {
     return null;
   }
-
+// sab kuch fixx//
   if (!getApps().length) {
     initializeApp({
       credential: cert({
