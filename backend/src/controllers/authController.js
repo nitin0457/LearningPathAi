@@ -19,11 +19,11 @@ export async function firebaseAuth(req, res) {
     if (!adminAuth) {
       return res.status(503).json({
         message:
-          'Firebase server authentication is not configured. Add FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY to backend/.env.',
+          'Firebase server authentication is not configured.',
       });
     }
 
-    const idToken = String(req.body?.idToken || '');
+    const idToken = String(req.body?.idToken || '').trim();
 
     if (!idToken) {
       return res.status(400).json({
@@ -31,7 +31,10 @@ export async function firebaseAuth(req, res) {
       });
     }
 
-    // Verify Firebase ID token
+    // ---------------------------------
+    // VERIFY FIREBASE TOKEN
+    // ---------------------------------
+
     const decoded = await adminAuth.verifyIdToken(idToken);
 
     const email = String(decoded.email || '')
@@ -44,14 +47,23 @@ export async function firebaseAuth(req, res) {
       });
     }
 
-    const provider =
-      decoded.firebase?.sign_in_provider === 'google'
-        ? 'google'
-        : decoded.firebase?.sign_in_provider === 'google.com'
-          ? 'google'
-          : 'email';
+    // ---------------------------------
+    // DETERMINE PROVIDER
+    // ---------------------------------
 
-    // Email/password users must verify email first
+    const firebaseProvider =
+      decoded.firebase?.sign_in_provider || '';
+
+    const provider =
+      firebaseProvider === 'google.com' ||
+      firebaseProvider === 'google'
+        ? 'google'
+        : 'email';
+
+    // ---------------------------------
+    // EMAIL VERIFICATION
+    // ---------------------------------
+
     if (
       provider === 'email' &&
       decoded.email_verified !== true &&
@@ -64,80 +76,166 @@ export async function firebaseAuth(req, res) {
       });
     }
 
-    // Always create a valid fallback name
-    const fallbackName =
-      String(
-        req.body?.name ||
-          decoded.name ||
-          email.split('@')[0] ||
-          'User'
-      ).trim() || 'User';
+    // ---------------------------------
+    // ALWAYS GENERATE VALID NAME
+    // ---------------------------------
 
-    let user = await User.findOne({
-      $or: [{ firebaseUid: decoded.uid }, { email }],
+    const nameFromRequest = String(
+      req.body?.name || ''
+    ).trim();
+
+    const nameFromFirebase = String(
+      decoded.name || ''
+    ).trim();
+
+    const nameFromEmail = email
+      .split('@')[0]
+      .trim();
+
+    const finalName =
+      nameFromRequest ||
+      nameFromFirebase ||
+      nameFromEmail ||
+      'User';
+
+    console.log('Firebase user data:', {
+      uid: decoded.uid,
+      email,
+      provider,
+      firebaseName: decoded.name,
+      requestName: req.body?.name,
+      finalName,
     });
 
-    // -----------------------------
-    // CREATE NEW USER
-    // -----------------------------
+    // ---------------------------------
+    // FIND EXISTING USER
+    // ---------------------------------
+
+    let user = await User.findOne({
+      $or: [
+        { firebaseUid: decoded.uid },
+        { email },
+      ],
+    });
+
+    // ---------------------------------
+    // CREATE USER
+    // ---------------------------------
+
     if (!user) {
-      user = await User.create({
-        name: fallbackName,
+      console.log(
+        'Creating new user:',
+        email,
+        finalName
+      );
+
+      user = new User({
+        name: finalName,
         email,
         firebaseUid: decoded.uid,
+
         googleId:
           provider === 'google'
-            ? decoded.firebase?.identities?.['google.com']?.[0] || null
+            ? decoded.firebase?.identities?.[
+                'google.com'
+              ]?.[0] || null
             : null,
+
         authProvider: provider,
-        emailVerified: decoded.email_verified === true,
+
+        emailVerified:
+          decoded.email_verified === true,
       });
+
+      await user.save();
+
+      console.log(
+        'User created successfully:',
+        user._id
+      );
     }
 
-    // -----------------------------
+    // ---------------------------------
     // UPDATE EXISTING USER
-    // -----------------------------
+    // ---------------------------------
+
     else {
+      console.log(
+        'Existing user found:',
+        user._id,
+        'name:',
+        user.name
+      );
+
       user.firebaseUid = decoded.uid;
 
       if (provider === 'google') {
         user.googleId =
-          decoded.firebase?.identities?.['google.com']?.[0] ||
-          user.googleId;
+          decoded.firebase?.identities?.[
+            'google.com'
+          ]?.[0] || user.googleId;
       }
 
-      // FIX:
-      // Always make sure an existing user has a valid name.
-      if (!user.name || !String(user.name).trim()) {
-        user.name = fallbackName;
+      // Always repair missing/empty name
+      if (
+        !user.name ||
+        !String(user.name).trim()
+      ) {
+        user.name = finalName;
       }
 
-      // If frontend explicitly sends a name, use it.
-      if (req.body?.name && String(req.body.name).trim()) {
-        user.name = String(req.body.name).trim();
+      // If frontend provides name, use it
+      if (nameFromRequest) {
+        user.name = nameFromRequest;
+      }
+
+      // Final safety check
+      if (
+        !user.name ||
+        !String(user.name).trim()
+      ) {
+        user.name = 'User';
       }
 
       user.authProvider = provider;
-      user.emailVerified = decoded.email_verified === true;
+
+      user.emailVerified =
+        decoded.email_verified === true;
 
       await user.save();
+
+      console.log(
+        'User updated successfully:',
+        user._id,
+        user.name
+      );
     }
+
+    // ---------------------------------
+    // RETURN APPLICATION JWT
+    // ---------------------------------
 
     return res.json({
       token: signToken(user._id),
       user: publicUser(user),
     });
+
   } catch (e) {
-    console.error('Firebase auth error:', e);
+    console.error(
+      'Firebase auth error:',
+      e
+    );
 
     return res.status(401).json({
-      message: 'Firebase authentication failed. Please try again.',
+      message:
+        'Firebase authentication failed. Please try again.',
     });
   }
 }
 
-// Legacy endpoints intentionally remain disabled.
-// Firebase Authentication is the single source of truth.
+// ---------------------------------
+// LEGACY ENDPOINTS
+// ---------------------------------
 
 export async function register(req, res) {
   return res.status(410).json({
